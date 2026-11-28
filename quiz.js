@@ -88,6 +88,31 @@ function addExamButton(parent, text, disabled, callback) {
     const button = document.createElement('button'); button.type = 'button'; button.textContent = text; button.disabled = disabled;
     button.addEventListener('click', callback); parent.appendChild(button); return button;
 }
+function examReviewItems(goal) {
+    const run = latestExamRun(goal?.exam, 'after');
+    if (!run || run.taughtCount !== goal.taughtTurns?.length) return [];
+    return EXAM_DIMENSIONS.flatMap(d => {
+        const grade = run.grades?.find(g => g.id === d.id);
+        const question = goal.exam.paper?.after?.find(q => q.id === d.id);
+        const answer = run.answers?.find(a => a.id === d.id);
+        if (grade?.pass !== false || !question || !answer) return [];
+        // 只提取题目和学生自己的作答，不能带入 B 的参考、标准或核验理由。
+        return [{ dimension: d.label, question: question.question, answer: answer.answer }];
+    });
+}
+function draftExamReview(goalId) {
+    if (state.isProcessing) return;
+    const goal = currentGoal();
+    if (goal?.id !== goalId) return;
+    const items = examReviewItems(goal);
+    if (!items.length) return;
+    if (msgInput.value.trim() && !confirm('用错题复讲草稿替换尚未发送的内容？')) return;
+    const excerpt = (text, max) => text.length > max ? text.slice(0, max) + '（后文已截取，请查看原记录）' : text;
+    msgInput.value = `我们继续讨论“${goal.title}”。上次这几个维度尚未通过本题检验，我们逐项回顾：\n\n` +
+        items.map((item, i) => `${i + 1}. ${item.dimension}\n题目：${excerpt(item.question, 700)}\n你上次的作答：${excerpt(item.answer, 600)}`).join('\n\n') +
+        '\n\n请先说清楚每一步的依据，指出你认为需要修正的地方；如果还不确定，请说明具体卡在哪里。我会根据你的解释继续讲解，再换一个例子检验。';
+    autoGrow(); msgInput.focus();
+}
 function renderExamPanel() {
     const workspace = $('examWorkspace');
     const openRecords = new Set([...workspace.querySelectorAll('details[data-record]')].filter(el => el.open).map(el => el.dataset.record));
@@ -128,6 +153,19 @@ function renderExamPanel() {
                 return grade ? grade.pass ? '本题通过' : '待加强' : '未完成';
             })].forEach(text => { const td = document.createElement('td'); td.textContent = text; row.appendChild(td); }); table.appendChild(row);
         }); box.appendChild(table);
+        const review = examReviewItems(goal);
+        if (review.length) {
+            const followUp = document.createElement('section'); followUp.className = 'learning-result';
+            const title = document.createElement('h3'); title.textContent = '错题复讲 · 从作答继续追问';
+            const note = document.createElement('p'); note.className = 'learning-note';
+            note.textContent = `待加强：${review.map(item => item.dimension).join('、')}。只整理最新完整课后检验中的题目与学生作答，不包含参考答案或核验理由。请先核对模型评分，再补充你的讲解。`;
+            followUp.append(title, note);
+            const button = addExamButton(followUp, '准备错题复讲草稿', state.isProcessing, () => draftExamReview(goal.id));
+            button.title = '仅填入聊天输入框，不自动发送，不调用模型。发送前可修改；继续讲解后需要重新检验。';
+            const hint = document.createElement('p'); hint.className = 'learning-note';
+            hint.textContent = '整理草稿不消耗 API；修改后点击“发送”才会调用模型。原检验记录和分数保持不变。';
+            followUp.appendChild(hint); box.appendChild(followUp);
+        }
         const papers = document.createElement('details'); papers.className = 'learning-result'; papers.dataset.record = goal.id + '_papers'; papers.open = openRecords.has(papers.dataset.record);
         const paperSummary = document.createElement('summary'); paperSummary.textContent = '教师查看：试题与参考标准（不发送给学生）'; papers.appendChild(paperSummary);
         ['before', 'after'].forEach(phase => {
@@ -205,3 +243,4 @@ async function runFiveQuestionExam(goalId, phase) {
         }
     }
 }
+
